@@ -6,6 +6,7 @@ import { Eye } from 'lucide-react';
 import client from '../api/client';
 import { downloadExcel } from '../utils/excelDownload';
 import MutualSettlements from '../components/MutualSettlements';
+import DebtorsTable from '../components/DebtorsTable';
 import { useAuth } from '../context/AuthContext';
 import { parseMoneyInput, formatMoneyInput } from '../utils/formatters';
 const formatMoney = (n) => new Intl.NumberFormat('uz-UZ').format(Math.round(n)) + ' сўм';
@@ -266,43 +267,12 @@ export default function SupplierDebts() {
                     <p className="empty-message">Юкланмоқда...</p>
                 ) : groups.length === 0 ? (
                     <p className="empty-message">Қарзлар йўқ</p>
-                ) : (
-                    <table className="data-table">
-                        <thead>
-                            <tr>
-                                <th>Етказиб берувчи</th>
-                                <th>Қарзлар сони</th>
-                                <th>Дастлабки</th>
-                                <th>Тўланган</th>
-                                <th>Қолган</th>
-                                <th>Охирги тўлов</th>
-                                <th>Амал</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {groups.map((g) => (
-                                <tr key={g.partner_id} style={{ cursor: 'pointer' }} onClick={() => openPartnerDebts(g)}>
-                                    <td>
-                                        <strong>{g.partner_name}</strong>
-                                        {g.partner_phone && (
-                                            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{g.partner_phone}</div>
-                                        )}
-                                    </td>
-                                    <td>{g.debts_count} та</td>
-                                    <td>{formatMoney(g.original_amount)}</td>
-                                    <td style={{ color: 'var(--success)' }}>{formatMoney(g.paid_amount)}</td>
-                                    <td style={{ fontWeight: 700 }}>{formatMoney(g.remaining_amount)}</td>
-                                    <td>{formatDate(g.last_payment_date)}</td>
-                                    <td>
-                                        <button className="btn btn-secondary" style={{ fontSize: '0.8rem', padding: '4px 10px' }}
-                                            onClick={(e) => { e.stopPropagation(); openPartnerDebts(g); }}>
-                                            Қарзларини кўриш
-                                        </button>
-                                    </td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
+                ) : (                    <DebtorsTable
+                        rows={groups}
+                        totalRemaining={groupsSummary.total_remaining || 0}
+                        onOpen={openPartnerDebts}
+                        nameHeader="Етказиб берувчи"
+                    />
                 )}
             </div>
 

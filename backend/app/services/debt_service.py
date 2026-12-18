@@ -324,6 +324,10 @@ def partner_debt_summary(db: Session, debt_type: str, status: str | None = "acti
         func.sum(model.paid_amount).label("paid"),
         func.sum(model.remaining_amount).label("remaining"),
         func.max(model.last_payment_date).label("last_payment_date"),
+        # Eng eski qarz sanasi — ro'yxatda "qarz necha kun turibdi" uchun.
+        # Qo'lda kiritilganda manual_date, aks holda yozuv yaratilgan kun.
+        func.min(func.coalesce(model.manual_date, func.date(model.created_at)))
+            .label("oldest_debt_date"),
     )
     if status and status != "all":
         q = q.filter(model.status == status)
@@ -348,6 +352,7 @@ def partner_debt_summary(db: Session, debt_type: str, status: str | None = "acti
             "paid_amount": float(r.paid or 0.0),
             "remaining_amount": float(r.remaining or 0.0),
             "last_payment_date": str(r.last_payment_date) if r.last_payment_date else None,
+            "oldest_debt_date": str(r.oldest_debt_date) if r.oldest_debt_date else None,
         })
 
     # Eng kattasi yuqorida — kim ko'p qarzdor, birinchi ko'rinsin

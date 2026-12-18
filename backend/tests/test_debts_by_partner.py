@@ -118,3 +118,26 @@ def test_supplier_side_groups_the_same_way(client, admin_headers):
 def test_empty_when_nobody_owes(client, admin_headers):
     data = client.get("/api/debts/by-partner/customer", headers=admin_headers).json()
     assert data["items"] == [] and data["total_remaining"] == 0
+
+
+def test_summary_reports_the_oldest_debt_date(client, admin_headers):
+    """Ro'yxatda "qarz necha kun turibdi" ko'rsatish uchun eng eski sana kerak."""
+    h = admin_headers
+    p = _partner(client, h, "эски қарздор")
+    for day in ("2026-03-01", "2026-09-15", TODAY):
+        r = client.post("/api/debts/customer/manual",
+                        json={"partner_id": p, "total_amount": 1_000_000, "date": day},
+                        headers=h)
+        assert r.status_code == 201, r.text
+    row = next(i for i in client.get("/api/debts/by-partner/customer", headers=h).json()["items"]
+               if i["partner_id"] == p)
+    assert row["oldest_debt_date"] == "2026-03-01"
+
+
+def test_oldest_date_is_null_when_nothing_to_show(client, admin_headers):
+    h = admin_headers
+    p = _partner(client, h, "янги")
+    _manual_customer_debt(client, h, p, 100_000)
+    row = next(i for i in client.get("/api/debts/by-partner/customer", headers=h).json()["items"]
+               if i["partner_id"] == p)
+    assert row["oldest_debt_date"] == TODAY
