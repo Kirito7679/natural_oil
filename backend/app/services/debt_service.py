@@ -300,3 +300,56 @@ def partner_net_balances(db: Session) -> list[dict]:
     # Avval o'zaro qarzi borlar, keyin summasi kattaroqlari
     result.sort(key=lambda r: (not r["mutual"], -abs(r["net"])))
     return result
+
+
+def partner_debt_summary(db: Session, debt_type: str, status: str | None = "active") -> list[dict]:
+    """Qarzlarni hamkorlar bo'yicha yig'ib beradi — har bir hamkor bitta qator.
+
+    Ro'yxatda bitta kontragent bir necha marta takrorlanib turardi (har sotuv
+    alohida qator). Endi ro'yxat hamkorlar bo'yicha, ichiga kirganda esa
+    o'sha hamkorning har bir qarzi ko'rinadi.
+    """
+    from sqlalchemy import func
+
+    from app.models.partner import Partner
+
+    is_customer = debt_type == DebtType.CUSTOMER_DEBT.value
+    model = CustomerDebt if is_customer else SupplierDebt
+    partner_col = model.customer_id if is_customer else model.supplier_id
+
+    q = db.query(
+        partner_col.label("partner_id"),
+        func.count(model.id).label("debts_count"),
+        func.sum(model.original_amount).label("original"),
+        func.sum(model.paid_amount).label("paid"),
+        func.sum(model.remaining_amount).label("remaining"),
+        func.max(model.last_payment_date).label("last_payment_date"),
+    )
+    if status and status != "all":
+        q = q.filter(model.status == status)
+    rows = q.group_by(partner_col).all()
+    if not rows:
+        return []
+
+    partners = {
+        p.id: p
+        for p in db.query(Partner).filter(Partner.id.in_([r.partner_id for r in rows])).all()
+    }
+
+    result = []
+    for r in rows:
+        partner = partners.get(r.partner_id)
+        result.append({
+            "partner_id": r.partner_id,
+            "partner_name": partner.name if partner else f"#{r.partner_id}",
+            "partner_phone": partner.phone if partner else None,
+            "debts_count": int(r.debts_count or 0),
+            "original_amount": float(r.original or 0.0),
+            "paid_amount": float(r.paid or 0.0),
+            "remaining_amount": float(r.remaining or 0.0),
+            "last_payment_date": str(r.last_payment_date) if r.last_payment_date else None,
+        })
+
+    # Eng kattasi yuqorida — kim ko'p qarzdor, birinchi ko'rinsin
+    result.sort(key=lambda x: -x["remaining_amount"])
+    return result

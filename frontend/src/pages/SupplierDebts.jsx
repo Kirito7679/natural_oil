@@ -12,7 +12,10 @@ const formatMoney = (n) => new Intl.NumberFormat('uz-UZ').format(Math.round(n)) 
 const formatDate = (d) => (d ? new Date(d).toLocaleDateString('ru-RU') : '—');
 
 export default function SupplierDebts() {
-    const [debts, setDebts] = useState([]);
+    const [debts, setDebts] = useState([]);           // ochilgan hamkorning qarzlari
+    const [groups, setGroups] = useState([]);          // hamkorlar bo'yicha ro'yxat
+    const [groupsSummary, setGroupsSummary] = useState({ total: 0, total_remaining: 0, total_debts: 0 });
+    const [openPartner, setOpenPartner] = useState(null);
     const [total, setTotal] = useState(0);
     const { isAdmin } = useAuth();
     const [refreshKey, setRefreshKey] = useState(0);
@@ -55,7 +58,7 @@ export default function SupplierDebts() {
             await client.patch(`/debts/payments/${paymentId}/cancel`);
             const res = await client.get(`/debts/supplier/${detailModal.id}/detail`);
             setDetailModal(res.data);
-            fetchDebts();
+            refreshAll();
             setRefreshKey((k) => k + 1);
         } catch (e) {
             alert(e.response?.data?.detail || 'Тўловни бекор қилиб бўлмади');
@@ -63,7 +66,7 @@ export default function SupplierDebts() {
     }
 
     useEffect(() => { 
-        fetchDebts(); 
+        fetchGroups(); if (openPartner) fetchDebts(openPartner.partner_id);
         fetchPartners();
     }, [statusFilter]);
 
@@ -76,19 +79,54 @@ export default function SupplierDebts() {
         }
     }
 
-    async function fetchDebts() {
+    // Ro'yxat hamkorlar bo'yicha: bitta kontragent bitta qator.
+    async function fetchGroups() {
         setLoading(true);
         try {
-            const params = { limit: 100 };
-            if (statusFilter !== 'all') params.status = statusFilter;
-            const res = await client.get(`/debts/supplier`, { params });
-            setDebts(res.data.items);
-            setTotal(res.data.total);
+            const res = await client.get('/debts/by-partner/supplier',
+                { params: { status: statusFilter } });
+            const items = res.data.items || [];
+            setGroups(items);
+            setGroupsSummary(res.data);
+            setTotal(res.data.total_debts || 0);
+            return items;
         } catch {
-            setDebts([]);
+            setGroups([]);
+            setGroupsSummary({ total: 0, total_remaining: 0, total_debts: 0 });
+            return [];
         } finally {
             setLoading(false);
         }
+    }
+
+    // Ichiga kirish: faqat shu hamkorning qarzlari.
+    async function fetchDebts(partnerId = openPartner?.partner_id) {
+        if (!partnerId) return;
+        try {
+            const params = { limit: 200, partner_id: partnerId };
+            if (statusFilter !== 'all') params.status = statusFilter;
+            const res = await client.get(`/debts/supplier`, { params });
+            setDebts(res.data.items);
+        } catch {
+            setDebts([]);
+        }
+    }
+
+    async function refreshAll() {
+        const items = await fetchGroups();
+        if (openPartner) {
+            // To'lovdan keyin ochiq oynaning sarlavhasi ham yangilansin:
+            // qarzlar soni va summalar eskisicha qolib ketmasin.
+            const fresh = items.find((g) => g.partner_id === openPartner.partner_id);
+            setOpenPartner(fresh || { ...openPartner, debts_count: 0, paid_amount: 0, remaining_amount: 0 });
+            await fetchDebts(openPartner.partner_id);
+        }
+    }
+
+    async function openPartnerDebts(row) {
+        setOpenPartner(row);
+        setDebts([]);
+        await fetchDebts(row.partner_id);
     }
 
     function openPay(debt) {
@@ -106,7 +144,7 @@ export default function SupplierDebts() {
                 { ...payForm, amount: parseMoneyInput(payForm.amount) }
             );
             setPayModal(null);
-            fetchDebts();
+            refreshAll();
         } catch (e) {
             setPayError(e.response?.data?.detail || 'Хато юз берди');
         } finally {
@@ -152,7 +190,7 @@ export default function SupplierDebts() {
                 product_name: '', quantity_liters: '', price_per_liter: '',
                 total_amount: '', date: new Date().toISOString().slice(0, 10), note: ''
             });
-            fetchDebts();
+            refreshAll();
             fetchPartners();
         } catch (e) {
             setManualError(e.response?.data?.detail || 'Сақлашда хатолик юз берди');
@@ -171,7 +209,7 @@ export default function SupplierDebts() {
         }
     }, [manualForm.quantity_liters, manualForm.price_per_liter]);
 
-    const totalRemaining = debts.reduce((s, d) => s + d.remaining_amount, 0);
+    const totalRemaining = groupsSummary.total_remaining || 0;
 
     return (
         <div className="page">
@@ -205,7 +243,8 @@ export default function SupplierDebts() {
             <div className="kpi-grid">
                 <div className="kpi">
                     <div className="kpi-label">Жами қарзлар</div>
-                    <div className="kpi-value">{total} та</div>
+                    <div className="kpi-value">{groupsSummary.total || 0} та контрагент</div>
+                    <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>{total} та қарз</div>
                 </div>
                 <div className="kpi kpi--hero">
                     <div className="kpi-label">Жами қолган қарз</div>
@@ -221,16 +260,73 @@ export default function SupplierDebts() {
                 ))}
             </div>
 
+            {/* Ro'yxat hamkorlar bo'yicha — bitta kontragent bitta qator */}
             <div className="card">
                 {loading ? (
                     <p className="empty-message">Юкланмоқда...</p>
-                ) : debts.length === 0 ? (
+                ) : groups.length === 0 ? (
                     <p className="empty-message">Қарзлар йўқ</p>
                 ) : (
                     <table className="data-table">
                         <thead>
                             <tr>
                                 <th>Етказиб берувчи</th>
+                                <th>Қарзлар сони</th>
+                                <th>Дастлабки</th>
+                                <th>Тўланган</th>
+                                <th>Қолган</th>
+                                <th>Охирги тўлов</th>
+                                <th>Амал</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {groups.map((g) => (
+                                <tr key={g.partner_id} style={{ cursor: 'pointer' }} onClick={() => openPartnerDebts(g)}>
+                                    <td>
+                                        <strong>{g.partner_name}</strong>
+                                        {g.partner_phone && (
+                                            <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>{g.partner_phone}</div>
+                                        )}
+                                    </td>
+                                    <td>{g.debts_count} та</td>
+                                    <td>{formatMoney(g.original_amount)}</td>
+                                    <td style={{ color: 'var(--success)' }}>{formatMoney(g.paid_amount)}</td>
+                                    <td style={{ fontWeight: 700 }}>{formatMoney(g.remaining_amount)}</td>
+                                    <td>{formatDate(g.last_payment_date)}</td>
+                                    <td>
+                                        <button className="btn btn-secondary" style={{ fontSize: '0.8rem', padding: '4px 10px' }}
+                                            onClick={(e) => { e.stopPropagation(); openPartnerDebts(g); }}>
+                                            Қарзларини кўриш
+                                        </button>
+                                    </td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                )}
+            </div>
+
+            {/* Ichkarisi: tanlangan hamkorning qarzlari */}
+            {openPartner && (
+                <div className="modal-overlay" onClick={() => setOpenPartner(null)}>
+                    <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '1100px' }}>
+                        <div className="modal-header">
+                            <h2>{openPartner.partner_name} — қарзларимиз</h2>
+                            <button className="modal-close" onClick={() => setOpenPartner(null)}>✕</button>
+                        </div>
+                        <div className="modal-body">
+                            <div style={{ display: 'flex', gap: '1.5rem', flexWrap: 'wrap', marginBottom: '0.9rem' }}>
+                                <div><span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Қарзлар: </span><strong>{openPartner.debts_count} та</strong></div>
+                                <div><span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Тўланган: </span><strong style={{ color: 'var(--success)' }}>{formatMoney(openPartner.paid_amount)}</strong></div>
+                                <div><span style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>Қолган: </span><strong>{formatMoney(openPartner.remaining_amount)}</strong></div>
+                            </div>
+                            {debts.length === 0 ? (
+                                <p className="empty-message">Юкланмоқда...</p>
+                            ) : (
+                                <div className="table-wrapper">
+                                    <table className="data-table">
+                                        <thead>
+                            <tr>
                                 <th>Харид # / Қарз тури</th>
                                 <th>Дастлабки</th>
                                 <th>Тўланган</th>
@@ -240,10 +336,9 @@ export default function SupplierDebts() {
                                 <th>Амал</th>
                             </tr>
                         </thead>
-                        <tbody>
+                                        <tbody>
                             {debts.map((d) => (
                                 <tr key={d.id}>
-                                    <td><strong>{d.supplier?.name}</strong></td>
                                     <td>
                                         {d.is_manual ? (
                                             <span style={{ fontSize: '0.8rem', padding: '2px 6px', background: '#e0e7ff', color: '#3730a3', borderRadius: 4 }}>
@@ -277,9 +372,17 @@ export default function SupplierDebts() {
                                 </tr>
                             ))}
                         </tbody>
-                    </table>
-                )}
-            </div>
+                                    </table>
+                                </div>
+                            )}
+                        </div>
+                        <div className="modal-footer">
+                            <button className="btn btn-secondary" onClick={() => setOpenPartner(null)}>Ёпиш</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
 
             {/* Manual Debt Modal */}
             {manualModal && (

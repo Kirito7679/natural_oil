@@ -15,6 +15,7 @@ from app.schemas.debt import (
 from app.services.debt_service import (
     pay_customer_debt, pay_supplier_debt,
     cancel_debt_payment, cancel_manual_debt, partner_net_balances,
+    partner_debt_summary,
 )
 from app.utils.deps import get_current_user, require_admin
 from app.utils.enums import DebtType
@@ -30,13 +31,16 @@ def list_customer_debts(
     skip: int = 0,
     limit: int = 50,
     status: str | None = None,
+    partner_id: int | None = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    """Mijozlar qarzdorligi ro'yxati."""
+    """Mijozlar qarzdorligi ro'yxati. partner_id berilsa — faqat o'sha hamkorniki."""
     query = db.query(CustomerDebt).order_by(CustomerDebt.id.desc())
     if status:
         query = query.filter(CustomerDebt.status == status)
+    if partner_id is not None:
+        query = query.filter(CustomerDebt.customer_id == partner_id)
     total = query.count()
     items = query.offset(skip).limit(limit).all()
     return CustomerDebtListResponse(
@@ -150,13 +154,16 @@ def list_supplier_debts(
     skip: int = 0,
     limit: int = 50,
     status: str | None = None,
+    partner_id: int | None = None,
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    """Yetkazib beruvchilarga qarzlar ro'yxati."""
+    """Yetkazib beruvchilarga qarzlar ro'yxati. partner_id berilsa — faqat o'shaniki."""
     query = db.query(SupplierDebt).order_by(SupplierDebt.id.desc())
     if status:
         query = query.filter(SupplierDebt.status == status)
+    if partner_id is not None:
+        query = query.filter(SupplierDebt.supplier_id == partner_id)
     total = query.count()
     items = query.offset(skip).limit(limit).all()
     return SupplierDebtListResponse(
@@ -324,4 +331,39 @@ def list_partner_net_balances(
         "mutual_count": len(mutual),
         "they_owe_us_total": sum(i["they_owe_us"] for i in items),
         "we_owe_them_total": sum(i["we_owe_them"] for i in items),
+    }
+
+
+# Ro'yxat hamkorlar bo'yicha. Yo'l /by-partner/... — "/customer/{debt_id}" bilan
+# to'qnashmasligi uchun (u yerda debt_id int, "by-partner" 422 berardi).
+
+@router.get("/by-partner/customer")
+def customer_debts_by_partner(
+    status: str | None = "active",
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    """Mijozlar qarzi — har bir hamkor bitta qator."""
+    items = partner_debt_summary(db, DebtType.CUSTOMER_DEBT.value, status)
+    return {
+        "items": items,
+        "total": len(items),
+        "total_remaining": sum(i["remaining_amount"] for i in items),
+        "total_debts": sum(i["debts_count"] for i in items),
+    }
+
+
+@router.get("/by-partner/supplier")
+def supplier_debts_by_partner(
+    status: str | None = "active",
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    """Yetkazib beruvchilarga qarz — har bir hamkor bitta qator."""
+    items = partner_debt_summary(db, DebtType.SUPPLIER_DEBT.value, status)
+    return {
+        "items": items,
+        "total": len(items),
+        "total_remaining": sum(i["remaining_amount"] for i in items),
+        "total_debts": sum(i["debts_count"] for i in items),
     }
